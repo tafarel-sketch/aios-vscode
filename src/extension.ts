@@ -96,6 +96,69 @@ export function activate(context: vscode.ExtensionContext) {
       vscode.window.showInformationMessage(`Watchdog: ${data.tests_ok ? 'OK ✓' : 'FALHOU ✗'} · ${s.passed} passou, ${s.failed} falhou`);
     }),
   );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('aios.marketplace.list', async () => {
+      try {
+        const resp = await fetch(`${getBase()}/api/marketplace`);
+        const data = await resp.json();
+        const skills = data.skills || [];
+        if (!skills.length) {
+          vscode.window.showInformationMessage('Marketplace vazio — publique a primeira skill.');
+          return;
+        }
+        const picked: any = await vscode.window.showQuickPick(
+          skills.map((s: any) => ({
+            label: `${s.name} ${s.rating ? '★'.repeat(Math.round(s.rating)) : ''}`,
+            description: `${s.author} · downloads ${s.downloads}`,
+            detail: s.description,
+            skill: s,
+          })) as any,
+          { placeHolder: 'Skills no marketplace' }
+        );
+        if (!picked) return;
+        const s = picked.skill;
+        const action = await vscode.window.showQuickPick(['Instalar', 'Votar 👍', 'Votar 👎', 'Ver instruções'], { placeHolder: s.name });
+        if (action === 'Instalar') {
+          await fetch(`${getBase()}/api/marketplace/${encodeURIComponent(s.name)}/install`, { method: 'POST' });
+          vscode.window.showInformationMessage(`Skill ${s.name} instalada.`);
+        } else if (action && action.startsWith('Votar')) {
+          await fetch(`${getBase()}/api/marketplace/${encodeURIComponent(s.name)}/vote`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ up: action.includes('👍') }),
+          });
+          vscode.window.showInformationMessage(`Voto registrado em ${s.name}.`);
+        } else if (action === 'Ver instruções') {
+          const panel = vscode.window.createWebviewPanel('aiosSkill', s.name, vscode.ViewColumn.Beside, { enableScripts: false });
+          panel.webview.html = `<!DOCTYPE html><html><body style="font-family:sans-serif;padding:16px"><h2>${escapeHtml(s.name)}</h2><p><b>${escapeHtml(s.author)}</b> · ${escapeHtml(s.description)}</p><pre style="white-space:pre-wrap">${escapeHtml(s.instructions)}</pre></body></html>`;
+        }
+      } catch (e: any) {
+        vscode.window.showErrorMessage(`Erro no marketplace: ${e.message}`);
+      }
+    }),
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('aios.marketplace.publish', async () => {
+      const editor = vscode.window.activeTextEditor;
+      const name = await vscode.window.showInputBox({ prompt: 'Nome da skill (kebab-case)', validateInput: (v) => v && v.length >= 3 ? null : 'Mín. 3 chars' });
+      if (!name) return;
+      const desc = await vscode.window.showInputBox({ prompt: 'Descrição curta' });
+      if (!desc) return;
+      const instructions = editor ? editor.document.getText().slice(0, 6000) : await vscode.window.showInputBox({ prompt: 'Instruções (ou selecione um arquivo com o conteúdo)' });
+      if (!instructions) return;
+      const author = vscode.workspace.getConfiguration('aios').get<string>('publisher') || 'anon';
+      const resp = await fetch(`${getBase()}/api/marketplace`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, description: desc, author, instructions }),
+      });
+      const data = await resp.json();
+      if (data.ok) vscode.window.showInformationMessage(`Skill ${name} publicada!`);
+      else vscode.window.showErrorMessage(data.error || 'Falha ao publicar');
+    }),
+  );
 }
 
 function escapeHtml(s: string): string {
