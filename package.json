@@ -1,0 +1,47 @@
+{
+  "name": "aios-vscode",
+  "displayName": "AI OS",
+  "description": "Envia seleção, arquivos e comandos ao AI OS server. Custo e status em tempo real.",
+  "version": "0.1.0",
+  "publisher": "tafarel",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["Other"],
+  "activationEvents": [],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      { "command": "aios.chat", "title": "AI OS: Enviar seleção para o chat" },
+      { "command": "aios.prompt", "title": "AI OS: Enviar prompt com seleção" },
+      { "command": "aios.status", "title": "AI OS: Ver status" },
+      { "command": "aios.evals", "title": "AI OS: Rodar evals" },
+      { "command": "aios.watchdog", "title": "AI OS: Rodar watchdog" }
+    ],
+    "configuration": {
+      "title": "AI OS",
+      "properties": {
+        "aios.baseUrl": {
+          "type": "string",
+          "default": "http://localhost:9001",
+          "description": "URL base do servidor AI OS"
+        },
+        "aios.model": {
+          "type": "string",
+          "default": "medium",
+          "enum": ["free", "low", "medium", "premium"],
+          "description": "Tier de modelo padrão"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.0.0"
+  }
+}
