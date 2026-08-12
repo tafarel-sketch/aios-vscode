@@ -25,7 +25,12 @@ async function callChat(payload: any): Promise<any> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  return resp.json();
+  const data = await resp.json();
+  // /api/chat retorna { response, cost, ... }; normaliza para content
+  if (data.content === undefined && data.response !== undefined) {
+    data.content = data.response;
+  }
+  return data;
 }
 
 export function activate(context: vscode.ExtensionContext) {
@@ -262,6 +267,45 @@ export function activate(context: vscode.ExtensionContext) {
       const data = await resp.json();
       if (data.stored) vscode.window.showInformationMessage('Trajetória salva — vou lembrar esta solução.');
       else vscode.window.showErrorMessage(data.error || 'Falha ao salvar trajetória');
+    }),
+  );
+
+  // ---- Fix: revisa o arquivo ativo e aplica a correção ----
+  context.subscriptions.push(
+    vscode.commands.registerCommand('aios.fix', async () => {
+      const editor = vscode.window.activeTextEditor;
+      if (!editor) {
+        vscode.window.showWarningMessage('Abra um arquivo para corrigir.');
+        return;
+      }
+      const code = editor.document.getText().slice(0, 6000);
+      const path = editor.document.uri.fsPath;
+      const confirm = await vscode.window.showQuickPick(['Sim, corrigir o arquivo', 'Não, só mostrar'], { placeHolder: 'Aplicar correções no arquivo?' });
+      if (!confirm) return;
+      const apply = confirm.startsWith('Sim');
+      vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'AI OS: corrigindo código...' }, async () => {
+        const data = await callChat({
+          message: `Corrija este código (${path}). Retorne APENAS o código completo corrigido em um bloco markdown \`\`\`, sem explicação. Código:\n\n${code}`,
+          model: getModel(),
+        });
+        const content = data.content || data.error || '';
+        const match = content.match(/```(?:python|javascript|typescript|java|go|rust|html|css|json|bash|sh)?\n([\s\S]*?)```/);
+        const fixed = match ? match[1].trim() : content.trim();
+        if (!fixed || fixed === code) {
+          vscode.window.showInformationMessage('Nenhuma correção necessária ou falha ao gerar.');
+          return;
+        }
+        if (apply) {
+          const edit = new vscode.WorkspaceEdit();
+          const fullRange = new vscode.Range(editor.document.positionAt(0), editor.document.positionAt(editor.document.getText().length));
+          edit.replace(editor.document.uri, fullRange, fixed);
+          const ok = await vscode.workspace.applyEdit(edit);
+          await editor.document.save();
+          vscode.window.showInformationMessage(ok ? '✓ Correções aplicadas ao arquivo.' : 'Falha ao aplicar edição.');
+        } else {
+          showResultPanel('AI OS - Correção proposta', fixed, data.cost);
+        }
+      });
     }),
   );
 }

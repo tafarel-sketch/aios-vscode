@@ -18,6 +18,7 @@
       { "command": "aios.evals", "title": "AI OS: Rodar evals" },
       { "command": "aios.watchdog", "title": "AI OS: Rodar watchdog" },
       { "command": "aios.review", "title": "AI OS: Revisar arquivo ativo" },
+      { "command": "aios.fix", "title": "AI OS: Corrigir arquivo ativo (aplicar)" },
       { "command": "aios.diff", "title": "AI OS: Ver diff do repo" },
       { "command": "aios.trajectory.save", "title": "AI OS: Salvar solução como aprendizado" },
       { "command": "aios.marketplace.list", "title": "AI OS: Marketplace — listar/instalar/votar" },
