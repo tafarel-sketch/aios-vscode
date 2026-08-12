@@ -29,6 +29,43 @@ async function callChat(payload) {
     return resp.json();
 }
 function activate(context) {
+    // ---- Status bar: custo + status do servidor ----
+    const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+    statusBar.text = '$(sync) AI OS…';
+    statusBar.tooltip = 'AI OS: clique para ver status';
+    statusBar.command = 'aios.status';
+    statusBar.show();
+    context.subscriptions.push(statusBar);
+    async function refreshStatusBar() {
+        try {
+            const resp = await fetch(`${getBase()}/api/status`);
+            const data = await resp.json();
+            const cost = data.cost?.total_cost || 0;
+            const agents = (data.agents || []).length;
+            statusBar.text = `$(server) AI OS · $${Number(cost).toFixed(4)} · ${agents} ag`;
+            statusBar.backgroundColor = undefined;
+        }
+        catch {
+            statusBar.text = '$(circle-slash) AI OS offline';
+            statusBar.backgroundColor = new vscode.ThemeColor('statusBarItem.errorBackground');
+        }
+    }
+    void refreshStatusBar();
+    const statusTimer = setInterval(refreshStatusBar, 30000);
+    context.subscriptions.push({ dispose: () => clearInterval(statusTimer) });
+    // ---- Contexto do editor ativo ----
+    function getEditorContext() {
+        const editor = vscode.window.activeTextEditor;
+        if (!editor)
+            return { path: '', language: '', selection: '' };
+        const sel = editor.selection;
+        return {
+            path: editor.document.uri.fsPath || '',
+            language: editor.document.languageId || '',
+            selection: sel.isEmpty ? '' : editor.document.getText(sel),
+            lineCount: editor.document.lineCount,
+        };
+    }
     context.subscriptions.push(vscode.commands.registerCommand('aios.chat', async () => {
         const sel = getSelection();
         if (!sel) {
@@ -147,9 +184,72 @@ function activate(context) {
         else
             vscode.window.showErrorMessage(data.error || 'Falha ao publicar');
     }));
+    // ---- Review: analisa o arquivo ativo ----
+    context.subscriptions.push(vscode.commands.registerCommand('aios.review', async () => {
+        const editor = vscode.window.activeTextEditor;
+        if (!editor) {
+            vscode.window.showWarningMessage('Abra um arquivo para revisar.');
+            return;
+        }
+        const code = editor.document.getText().slice(0, 6000);
+        const path = editor.document.uri.fsPath;
+        vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'AI OS: revisando código...' }, async () => {
+            const data = await callChat({ message: `Revise este código (${path}). Liste bugs, problemas de segurança e melhorias, em pt-BR:\n\n${code}`, model: getModel() });
+            const content = data.content || data.error || 'Sem resposta';
+            showResultPanel('AI OS - Review', content, data.cost);
+        });
+    }));
+    // ---- Diff: mostra mudanças do repo e explica ----
+    context.subscriptions.push(vscode.commands.registerCommand('aios.diff', async () => {
+        const root = vscode.workspace.workspaceFolders?.[0]?.uri?.fsPath;
+        if (!root) {
+            vscode.window.showWarningMessage('Abra uma pasta para ver o diff.');
+            return;
+        }
+        const resp = await fetch(`${getBase()}/api/git/diff?path=${encodeURIComponent(root)}`);
+        const data = await resp.json();
+        if (data.error) {
+            vscode.window.showErrorMessage(`Erro: ${data.error}`);
+            return;
+        }
+        const files = data.files || [];
+        if (!files.length) {
+            vscode.window.showInformationMessage('Trabalho limpo — sem mudanças.');
+            return;
+        }
+        const picked = await vscode.window.showQuickPick(files.map((f) => ({ label: f.path, description: `+${f.added} −${f.deleted}`, f })), { placeHolder: 'Arquivos com mudanças' });
+        if (!picked)
+            return;
+        const patch = (data.patches || []).find((p) => p.path === picked.f.path);
+        const panel = vscode.window.createWebviewPanel('aiosDiff', `Diff: ${picked.f.path}`, vscode.ViewColumn.Beside, { enableScripts: false });
+        panel.webview.html = `<!DOCTYPE html><html><body style="font-family:monospace;padding:16px;background:#0d1117;color:#c9d1d9"><h3 style="font-family:sans-serif">${escapeHtml(picked.f.path)}</h3><pre style="white-space:pre-wrap">${escapeHtml(patch?.patch || 'Sem patch (arquivo novo)')}</pre></body></html>`;
+    }));
+    // ---- Trajetória: registra a solução atual como aprendizado ----
+    context.subscriptions.push(vscode.commands.registerCommand('aios.trajectory.save', async () => {
+        const editor = vscode.window.activeTextEditor;
+        const desc = await vscode.window.showInputBox({ prompt: 'O que este código resolve? (para aprendizado futuro)' });
+        if (!desc)
+            return;
+        const code = editor ? editor.document.getText().slice(0, 6000) : '';
+        const path = editor ? editor.document.uri.fsPath : '';
+        const resp = await fetch(`${getBase()}/api/trajectory`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ description: desc, solution: code, path }),
+        });
+        const data = await resp.json();
+        if (data.stored)
+            vscode.window.showInformationMessage('Trajetória salva — vou lembrar esta solução.');
+        else
+            vscode.window.showErrorMessage(data.error || 'Falha ao salvar trajetória');
+    }));
 }
 function escapeHtml(s) {
     return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function showResultPanel(title, content, cost) {
+    const panel = vscode.window.createWebviewPanel('aiosResult', title, vscode.ViewColumn.Beside, { enableScripts: false });
+    panel.webview.html = `<!DOCTYPE html><html><body style="font-family:sans-serif;padding:16px"><h3>${title}</h3><pre style="white-space:pre-wrap">${escapeHtml(content)}</pre>${cost !== undefined ? `<p style="color:#888">custo: $${cost}</p>` : ''}</body></html>`;
 }
 function deactivate() { }
 //# sourceMappingURL=extension.js.map
